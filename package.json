@@ -1,15 +1,27 @@
 {
   "name": "@seneca/consul-registry",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Seneca key value registry for Consul.",
   "main": "consul-registry.js",
   "scripts": {
-    "test": "mocha test/*.test.js"
+    "test": "node --test \"test/*.test.js\"",
+    "prettier": "prettier --write --no-semi --single-quote *.js test/*.js",
+    "clean": "rm -rf node_modules package-lock.json yarn.lock",
+    "reset": "npm run clean && npm i && npm test",
+    "repo-tag": "REPO_VERSION=`node -e \"console.log(require('./package').version)\"` && echo TAG: v$REPO_VERSION && git commit -a --allow-empty -m v$REPO_VERSION && git push && git tag v$REPO_VERSION && git push --tags;",
+    "repo-publish": "npm run clean && npm i --registry=https://registry.npmjs.org && npm run repo-publish-quick",
+    "repo-publish-quick": "npm run prettier && npm test && npm run repo-tag && npm publish --access public --registry=https://registry.npmjs.org"
   },
   "homepage": "https://github.com/senecajs/seneca-consul-registry#readme",
+  "bugs": {
+    "url": "https://github.com/senecajs/seneca-consul-registry/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/senecajs/seneca-consul-registry.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "keywords": [
     "seneca",
@@ -26,17 +38,23 @@
     "Richard Rodger (http://richardrodger.com)"
   ],
   "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
   "dependencies": {
-    "consul": "0.31",
-    "lodash": "4.17"
+    "consul": "^2.0.1"
+  },
+  "peerDependencies": {
+    "seneca": "^4.0.0"
   },
   "devDependencies": {
-    "mocha": "5.2",
-    "seneca": "github:senecajs/seneca"
+    "prettier": "^3.3.1",
+    "seneca": "^4.0.0"
   },
   "files": [
-    "LICENSE.txt",
+    "LICENSE",
     "README.md",
-    "registry.js"
+    "CHANGES.md",
+    "consul-registry.js"
   ]
 }
