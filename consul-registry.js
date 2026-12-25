@@ -1,96 +1,100 @@
-/* Copyright (c) 2015 Jakub Milkiewicz, MIT License */
-/* jshint node:true, asi:true, eqnull:true, loopfunc:true */
-"use strict";
+/* Copyright (c) 2015-2026 Jakub Milkiewicz and other contributors, MIT License */
+'use strict'
 
+const Consul = require('consul')
 
-var _ = require('lodash')
-var consulReq = require('consul')
-var valueProperty = _.property('Value')
+// The options are the ones of the `consul` client, and are passed to it
+// unchanged. So the plugin has no `defaults`: they would limit the options.
+module.exports = function consul_registry(options) {
+  const seneca = this
 
+  let consul
 
-module.exports = function consul_registry (options) {
-  var seneca = this
+  seneca
+    .message('role:registry,cmd:set', cmd_set)
+    .message('role:registry,cmd:get', cmd_get)
+    .message('role:registry,cmd:remove', cmd_remove)
+    .message('role:registry,cmd:list', cmd_list)
 
-  options = seneca.util.deepextend({
-  },options)
-
-  var consul;
-
-  seneca.add('role:registry,cmd:set',    cmd_set)
-  seneca.add('role:registry,cmd:get',    cmd_get)
-  seneca.add('role:registry,cmd:remove', cmd_remove)
-  seneca.add('role:registry,cmd:list',   cmd_list)
-
-
-  function cmd_set( args, done ) {
-     //TODO shall we check size of of value
-    consul.kv.set(args.key, args.value, function(err, result) {
-      done(err,{});
-    });
+  async function cmd_set(msg) {
+    // TODO: shall we check size of value
+    await consul.kv.set(msg.key, msg.value)
+    return {}
   }
 
-
-  function cmd_get( args, done ) {
-   consul.kv.get({key:args.key,recurse:false}, function(err, result) {
-      if( err ) {
-        done(err);
-      }
-      else {
-        done(null,{value:valueProperty(result || {})});
-      }
-    });
+  async function cmd_get(msg) {
+    const entry = await consul.kv.get({ key: msg.key, recurse: false })
+    return { value: (entry || {}).Value }
   }
 
-  
-  function cmd_remove( args, done ) {
-    consul.kv.del({key:args.key,recurse:args.recurse || false}, function(err) {
-      done(err,{});
-    });
+  async function cmd_remove(msg) {
+    // The empty key is the top of the tree. It has no value to remove.
+    if ('' !== msg.key || !msg.recurse) {
+      await consul.kv.del({ key: msg.key })
+    }
+
+    // NOTE: Consul removes every key with the prefix. The prefix is the key
+    // path, so that removing `a/b` does not remove `a/bc`.
+    if (msg.recurse) {
+      await consul.kv.del({ key: build_key_path(msg.key), recurse: true })
+    }
+
+    return {}
   }
 
+  async function cmd_list(msg) {
+    const key_path = build_key_path(msg.key)
+    let found
 
-  function cmd_list( args, done ) {
-    var keyPath = buildKeyPath(args.key);    
-    consul.kv.keys({key: keyPath}, function(err, result) {
-      if ( !err || err.message === 'not found') {
-        result = result || []
-        var childFilter = args.recurse ? allChildren: immediateChildrenOnly;
-
-        var keys = result.map(function (key) {
-          return key.substring(keyPath.length)
-        })
-        keys = keys.filter(childFilter);
-
-        done(null,{keys: keys});
+    try {
+      found = await consul.kv.keys({ key: key_path })
+    } catch (err) {
+      if (404 !== err.statusCode) {
+        throw err
       }
-      else {
-        done(err,null);
-      }
-    })
+      found = []
+    }
+
+    let keys = found.map((key) => key.substring(key_path.length))
+
+    if (!msg.recurse) {
+      keys = keys.filter((key) => !key.includes('/'))
+    }
+
+    return { keys }
   }
-  
 
-  seneca.add('init:consul_registry',function(args,done){
-    consul = consulReq(options);
-    done();
-  });
+  seneca.prepare(async function () {
+    consul = new Consul(options)
+    consul._ext('onResponse', clean_error)
+  })
+
+  // Close the connections that the client keeps open. A custom agent belongs
+  // to the caller.
+  seneca.destroy(async function () {
+    if (consul && !options.agent) {
+      consul.destroy()
+    }
+  })
 
   return {
-    name: "consul_registry"
-  };
-};
-
-function buildKeyPath( searchKey ){
-  return endsWithSlash(searchKey)? searchKey : searchKey+"/";
+    name: 'consul_registry',
+  }
 }
 
-function endsWithSlash( searchKey ){
-  return searchKey.indexOf("/", searchKey.length - 1) === searchKey.length -1;
+// The response in an error of the client holds the request with its headers,
+// and one of them is the ACL token. Seneca logs errors, so only keep the
+// status code.
+function clean_error(request, next) {
+  const err = request.err
+  if (err && err.response) {
+    const value = err.response.statusCode
+    Object.defineProperty(err, 'statusCode', { value, enumerable: true })
+    delete err.response
+  }
+  next()
 }
 
-
-var allChildren = _.constant(true);
-
-var immediateChildrenOnly = function( keyName ){
-    return keyName.indexOf("/") === -1
-};
+function build_key_path(key) {
+  return '' === key || key.endsWith('/') ? key : key + '/'
+}
